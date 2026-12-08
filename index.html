@@ -25,10 +25,19 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 #nameBox{background:#fff;border-radius:12px;padding:16px;margin-bottom:12px}
 #nameBox label{font-weight:700}
 #num{width:100%;font-family:inherit;font-weight:700;font-size:24px;padding:12px;margin:8px 0 12px;border:2px solid #7b8c9c;border-radius:10px}
+#live{background:#fff;border-radius:12px;padding:12px;margin-bottom:16px}
+#live video{width:100%;max-height:46vh;object-fit:contain;background:#16212c;border-radius:8px;display:block}
+#live p{margin:10px 0 0;font-size:15px}#heard{font-weight:700;min-height:22px}
 [hidden]{display:none!important}
 </style></head><body>
 <header>WORKMEC Invoice Scan</header>
 <main>
+<button id="voice">TURN VOICE ON</button>
+<section id="live" hidden>
+ <video id="cam" playsinline muted autoplay></video>
+ <p id="heard"></p>
+ <p>Say <b>"Hey scanner"</b>, then: <b>add new</b>, <b>add supporting</b>, <b>save it</b>, <b>turn</b>, <b>remove</b> or <b>stop</b>. Turn and remove work on the last page.</p>
+</section>
 <p id="msg" role="status"></p>
 <section id="start">
  <label class="b main big">SCAN INVOICE<input type="file" accept="image/*" capture="environment" id="cam1"></label>
@@ -208,8 +217,9 @@ function draw(){
   }));
 }
 const addBlob=blob=>{const p={blob,url:URL.createObjectURL(blob)};pages.push(p);if(pages.length===1)startRead(p)};
-async function add(input){
-  const files=[...input.files];input.value='';if(!files.length||busy)return;
+function add(input){const files=[...input.files];input.value='';return addFiles(files)}
+async function addFiles(files){
+  if(!files.length||busy)return;
   busy=true;say('Preparing the page...');draw();let bad=0;
   for(const f of files){try{addBlob(await clean(f))}catch(e){bad++}}
   await keep();busy=false;
@@ -258,6 +268,101 @@ function reset(){pages.forEach(p=>URL.revokeObjectURL(p.url));pages=[];pdf=null;
 for(const id of ['cam1','cam2','gal1','gal2'])$(id).onchange=e=>add(e.target);
 $('done').onclick=done;$('share').onclick=share;$('next').onclick=reset;
 $('save').onclick=()=>{const n=safe($('num').value);n?download(n):say('Type the invoice number first.','bad')};
+
+/* ---------- voice: live camera + spoken commands ---------- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let voiceOn=false,rec=null,stream=null,armed=0,lock=null;
+const tell=t=>{try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';speechSynthesis.speak(u)}catch(e){}};
+const WAKE=/\b(?:scan+ers?|scan her|scanna|scammer|skinner|canner|spanner)\b/g;
+function command(t){
+  if(/\b(stop|voice off)\b/.test(t))return'stop';
+  if(/\b(remove|delete)\b/.test(t))return'remove';
+  if(/\b(turn|rotate)\b/.test(t))return'turn';
+  if(/\bsupport(ing|s|ed)?\b/.test(t))return'support';
+  if(/\b(save|done)\b/.test(t))return'save';
+  if(/\b(new|knew)\b/.test(t))return'new';
+  return'';
+}
+// Returns a command only after "scanner" was said, in the same sentence or up to 7 seconds before.
+function hear(texts){
+  let woke=false;
+  for(const raw of texts){
+    const t=raw.toLowerCase(),m=[...t.matchAll(WAKE)].pop();
+    if(!m&&Date.now()>armed)continue;
+    if(m)woke=true;
+    const c=command(m?t.slice(m.index+m[0].length):t);
+    if(c){armed=0;return c}
+  }
+  if(woke)armed=Date.now()+7000;
+  return'';
+}
+async function snap(){
+  const track=stream&&stream.getVideoTracks()[0];
+  if(!track||track.readyState!=='live')throw new Error('camera');
+  await new Promise(y=>setTimeout(y,600));
+  if(window.ImageCapture){try{return await Promise.race([new ImageCapture(track).takePhoto(),new Promise((_,n)=>setTimeout(()=>n(new Error('slow')),5000))])}catch(e){}}
+  const v=$('cam');if(!v.videoWidth)throw new Error('camera');
+  const c=canvas(v.videoWidth,v.videoHeight);c.getContext('2d').drawImage(v,0,0);
+  return new Promise((y,n)=>c.toBlob(b=>b?y(b):n(new Error('camera')),'image/jpeg',.95));
+}
+let acting=false;
+async function act(c){
+  if(c==='stop'){voiceStop();say('Voice is off.');return}
+  if(busy||acting){tell('Please wait');return}
+  acting=true;
+  const no=t=>{say(t,'bad');tell(t)};
+  try{
+    if(c==='new'||c==='support'){
+      if(c==='new'&&savedOnce)reset();
+      if(c==='new'&&pages.length){no('Save this invoice first.');return}
+      if(c==='support'&&!pages.length){no('Add the invoice first.');return}
+      if(finished){no('This invoice is finished. Save it, then add new.');return}
+      const n=pages.length;say('Hold still...');
+      await addFiles([await snap()]);
+      tell(pages.length>n?(n?'Supporting page added':'Invoice added'):'Please try again');
+    }else if(c==='save'){
+      if(!pages.length){no('Add the invoice first.');return}
+      if(savedOnce){no('Already saved.');return}
+      if(!finished)await done();
+      else{const n=safe($('num').value);if(n)download(n);else say('Number not found. Type it and press Save.','bad')}
+      tell($('msg').textContent.replace('.pdf',''));
+    }else{
+      if(!pages.length||finished){no('There is no page to change.');return}
+      const p=pages[pages.length-1];
+      if(c==='turn'){await turn(p);tell('Turned')}else{await removePage(p);say('Last page removed.');tell('Last page removed')}
+    }
+  }catch(e){no('The camera did not give a picture. Use the buttons.')}
+  finally{acting=false}
+}
+function listen(){
+  if(!voiceOn)return;
+  rec=new SR();rec.lang='en-US';rec.continuous=true;rec.interimResults=false;rec.maxAlternatives=4;
+  rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){if(!e.results[i].isFinal)continue;
+    const a=[...e.results[i]].map(x=>x.transcript);$('heard').textContent='Heard: '+a[0].trim();
+    const c=hear(a);if(c)act(c);else if(Date.now()<armed)$('heard').textContent='Yes? Say the command.'}};
+  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){voiceStop();say('The microphone is not allowed. Allow it in the browser settings.','bad')}
+    else if(e.error==='network')$('heard').textContent='Voice needs internet.'};
+  rec.onend=()=>{if(voiceOn)setTimeout(listen,400)};
+  try{rec.start()}catch(e){}
+}
+async function voiceStart(){
+  if(!SR||!navigator.mediaDevices){say('Voice does not work in this browser. Use Chrome on Android, or the buttons.','bad');return}
+  $('voice').disabled=true;
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}}})}
+  catch(e){$('voice').disabled=false;say('The camera is not allowed. Allow it in the browser settings.','bad');return}
+  $('voice').disabled=false;voiceOn=true;$('cam').srcObject=stream;$('live').hidden=false;$('voice').textContent='TURN VOICE OFF';$('heard').textContent='Listening...';
+  try{lock=await navigator.wakeLock.request('screen')}catch(e){}
+  listen();
+}
+function voiceStop(){
+  voiceOn=false;armed=0;if(rec){try{rec.abort()}catch(e){}rec=null}
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+  if(lock){lock.release().catch(()=>{});lock=null}
+  $('cam').srcObject=null;$('live').hidden=true;$('voice').textContent='TURN VOICE ON';
+}
+$('voice').onclick=()=>voiceOn?voiceStop():voiceStart();
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&voiceOn)voiceStop()}); // never listen in the background
+
 let sureClear=0;
 $('clear').onclick=()=>{if(Date.now()-sureClear<4000){sureClear=0;reset()}else{sureClear=Date.now();say('Press Cancel again to delete these pages.','bad')}};
 try{$('share').hidden=!(navigator.canShare&&navigator.canShare({files:[new File(['x'],'x.pdf',{type:'application/pdf'})]}))}catch(e){$('share').hidden=true}
