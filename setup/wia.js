@@ -50,7 +50,8 @@ function scan(id, source, dir) {
     while (n < 100) {
       try { savePage(item, dir, n + 1); n++; }
       catch (e) {
-        if (code(e) == '80210003') { if (n) return; if (source == 'Auto') break; }
+        // 80190199 (HTTP 409) is how some network HP scanners say "feeder is empty"
+        if (code(e) == '80210003' || code(e) == '80190199') { if (n) return; if (source == 'Auto') break; }
         throw e;
       }
     }

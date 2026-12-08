@@ -15,7 +15,7 @@ const TEXT = {
   '80210005': 'The scanner is offline. Check that it is on and connected.', '80210006': 'The scanner is busy. Try again in a moment.',
   '80210007': 'The scanner is warming up. Try again in a moment.', '8021000A': 'Lost contact with the scanner. Check the cable or Wi-Fi.',
   '8021000D': 'Another program is using the scanner.', '80210015': 'Scanner not found. Press Refresh and select it again.',
-  '80210016': 'The scanner cover is open.', NOFEEDER: 'This scanner has no paper feeder that can be used. Choose Glass.'
+  '80210016': 'The scanner cover is open.', '80190199': 'The scanner refused the job. Check that the paper is in the feeder, or choose Glass.', NOFEEDER: 'This scanner has no paper feeder that can be used. Choose Glass.'
 };
 function wia(args) {
   return new Promise(done => execFile(CSCRIPT, ['//Nologo', '//E:JScript', path.join(__dirname, 'wia.js'), ...args], { timeout: 600000, windowsHide: true }, (err, stdout) => {
