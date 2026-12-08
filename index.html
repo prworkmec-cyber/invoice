@@ -26,6 +26,7 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 #nameBox label{font-weight:700}
 #num{width:100%;font-family:inherit;font-weight:700;font-size:24px;padding:12px;margin:8px 0 12px;border:2px solid #7b8c9c;border-radius:10px}
 #micBox{background:#fff;border-radius:12px;padding:12px 14px 4px;margin-bottom:14px}#micBox p{margin:0 0 6px;font-size:15px}#micBox button{margin:0}#micBox.on #heard{color:#13743f}
+#scanBox{background:#fff;border-radius:12px;padding:12px 14px 4px;margin-bottom:14px;display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center}#scanBox label{font-weight:700}#scanBox select{font:inherit;min-height:46px;width:100%;min-width:0;padding:6px;border:2px solid #7b8c9c;border-radius:8px;background:#fff}#scanBox button{grid-column:1/-1;margin:0}
 #live{position:relative;background:#fff;border-radius:12px;padding:12px;margin-bottom:16px}
 #live video{width:100%;max-height:46vh;object-fit:contain;background:#16212c;border-radius:8px;display:block}
 #count{position:absolute;inset:0;display:grid;place-items:center;font-size:110px;font-weight:800;color:#fff;text-shadow:0 0 14px #000}#micBox #heard{font-weight:700;font-size:18px;min-height:26px}
@@ -37,6 +38,11 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
  <p id="heard">Starting the microphone...</p>
  <p>Say <b>"Hey scanner"</b>, then: <b>add new</b>, <b>add supporting</b>, <b>save it</b>, <b>turn</b>, <b>remove</b> or <b>stop</b>.</p>
  <button class="plain" id="voice">Turn microphone off</button>
+</section>
+<section id="scanBox" hidden>
+ <label for="scanner">Scanner</label><select id="scanner"></select>
+ <label for="paper">Paper</label><select id="paper"><option value="Auto">Auto</option><option value="Feeder">Feeder (top)</option><option value="Glass">Glass</option></select>
+ <button class="plain" id="refresh">Refresh scanner list</button>
 </section>
 <section id="live" hidden><video id="cam" playsinline muted autoplay></video><div id="count"></div></section>
 <p id="msg" role="status"></p>
@@ -65,6 +71,7 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
+let acting=false;
 let pages=[];      // {blob,url,read:Promise<words>}
 let busy=false,finished=false,savedOnce=false;
 const say=(t,c='')=>{$('msg').textContent=t;$('msg').className=c};
@@ -207,7 +214,7 @@ const keep=()=>db(s=>s.put(pages.map(p=>p.blob),'pages')).catch(()=>{});
 function draw(){
   $('start').hidden=pages.length>0;$('work').hidden=!pages.length;
   $('adding').hidden=finished;$('nameBox').hidden=!finished;$('next').hidden=!savedOnce;$('clear').hidden=savedOnce;
-  for(const b of document.querySelectorAll('button,input'))b.disabled=busy;
+  for(const b of document.querySelectorAll('button:not(#voice),input,select'))b.disabled=busy;
   $('pages').replaceChildren(...pages.map((p,i)=>{
     const d=document.createElement('div');d.className='pg';d.append(i?'Supporting '+i:'Invoice');
     const im=new Image();im.src=p.url;im.alt='Page '+(i+1);d.append(im);
@@ -270,6 +277,47 @@ for(const id of ['cam1','cam2','gal1','gal2'])$(id).onchange=e=>add(e.target);
 $('done').onclick=done;$('share').onclick=share;$('next').onclick=reset;
 $('save').onclick=()=>{const n=safe($('num').value);n?download(n):say('Type the invoice number first.','bad')};
 
+/* ---------- PC: office scanner through the helper program. Phone: camera. ---------- */
+const PHONE=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+const HELPER='http://127.0.0.1:47811',NOHELP='The scanner helper is not running. Open "Start Scanner Helper" on this PC, then press Refresh. If Chrome asks to access this device, choose Allow.';
+const recall=k=>{try{return localStorage.getItem('invoice-scan-'+k)||''}catch(e){return''}},store=(k,v)=>{try{localStorage.setItem('invoice-scan-'+k,v)}catch(e){}};
+let dropScan=false;
+async function findScanners(){
+  say('Looking for scanners...');
+  let j;try{j=await (await fetch(HELPER+'/scanners')).json()}catch(e){$('scanner').replaceChildren();say(NOHELP,'bad');return false}
+  $('scanner').replaceChildren(...j.scanners.map(x=>new Option(x.name,x.id)));
+  if(j.scanners.some(x=>x.id===recall('scanner')))$('scanner').value=recall('scanner');
+  if(j.error||!j.scanners.length){say(j.error||'No scanner found. Turn it on and add it in Windows Settings > Printers & scanners, then press Refresh.','bad');return false}
+  say(pages.length?'Add a supporting document, or press DONE.':'Scanner ready: '+$('scanner').selectedOptions[0].text);return true;
+}
+// Returns the scanned pages; a stack in the feeder gives several.
+async function scanPaper(){
+  busy=true;draw();try{return await scanNow()}finally{busy=false;draw()}
+}
+async function scanNow(){
+  if(!$('scanner').value&&!await findScanners())throw new Error($('msg').textContent);
+  dropScan=false;say('Scanning...');let j;
+  try{j=await (await fetch(HELPER+'/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:$('scanner').value,source:$('paper').value})})).json()}
+  catch(e){throw new Error(NOHELP)}
+  const got=[];for(const k of j.pages){const x=await fetch(HELPER+'/page/'+k);if(!x.ok)throw new Error('A scanned page was lost. Scan again.');got.push(await x.blob())}
+  if(dropScan)return{got:[],warn:''};
+  if(!got.length)throw new Error(j.error||'The scanner gave no page.');
+  return{got,warn:j.error};
+}
+async function scanClick(){
+  if(busy||acting)return;acting=true;
+  try{const {got,warn}=await scanPaper();if(got.length){await addFiles(got);if(warn)say('Scan stopped early, pages may be missing: '+warn,'bad')}}
+  catch(e){say(e.message,'bad')}
+  acting=false;
+}
+if(!PHONE){
+  $('scanBox').hidden=false;
+  for(const id of ['cam1','cam2'])$(id).closest('label').addEventListener('click',e=>{e.preventDefault();scanClick()});
+  $('paper').value=recall('paper')||'Auto';
+  $('scanner').onchange=()=>store('scanner',$('scanner').value);$('paper').onchange=()=>store('paper',$('paper').value);
+  $('refresh').onclick=findScanners;findScanners();
+}
+
 /* ---------- voice: mic is on while the app is open; camera opens only for a picture ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
 let voiceOn=false,userOff=false,rec=null,stream=null,armed=0,lock=null,cancel=false;
@@ -322,9 +370,9 @@ async function takeOne(){
     $('count').textContent='';return await snap();
   }finally{camClose()}
 }
-let acting=false;
+
 async function act(c){
-  if(c==='stop'){if(stream||acting){cancel=true;say('Picture cancelled.');return}userOff=true;voiceStop();return}
+  if(c==='stop'){if(stream||acting){cancel=dropScan=true;say(PHONE?'Picture cancelled.':'This scan will be thrown away.');return}userOff=true;voiceStop();return}
   if(busy||acting){tell('Please wait');return}
   acting=true;
   const no=t=>{say(t,'bad');tell(t)};
@@ -334,7 +382,10 @@ async function act(c){
       if(c==='new'&&pages.length){no('Save this invoice first.');return}
       if(c==='support'&&!pages.length){no('Add the invoice first.');return}
       if(finished){no('This invoice is finished. Save it, then add new.');return}
-      const n=pages.length;say('Hold the paper in view. Picture in 4 seconds.');tell('Hold the paper in view');
+      const n=pages.length;
+      if(!PHONE){tell('Scanning');const {got,warn}=await scanPaper();if(!got.length){say('Scan cancelled.');return}
+        await addFiles(got);if(warn)no('Scan stopped early, pages may be missing: '+warn);else tell(n?'Supporting page added':'Invoice added');return}
+      say('Hold the paper in view. Picture in 4 seconds.');tell('Hold the paper in view');
       const shot=await takeOne();if(!shot){say('Picture cancelled.');return}
       await addFiles([shot]);
       tell(pages.length>n?(n?'Supporting page added':'Invoice added'):'Please try again');
@@ -349,7 +400,8 @@ async function act(c){
       const p=pages[pages.length-1];
       if(c==='turn'){await turn(p);tell('Turned')}else{await removePage(p);say('Last page removed.');tell('Last page removed')}
     }
-  }catch(e){no(e.name==='NotAllowedError'?'Allow the camera for this app, then say it again.':'The camera did not give a picture. Use the buttons.')}
+  }catch(e){if(!PHONE&&e.message){say(e.message,'bad');tell('The scan did not work. Look at the screen.');return}
+    no(e.name==='NotAllowedError'?'Allow the camera for this app, then say it again.':'The camera did not give a picture. Use the buttons.')}
   finally{acting=false}
 }
 function micText(t,on){$('heard').textContent=t;$('micBox').classList.toggle('on',!!on)}
