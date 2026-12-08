@@ -42,6 +42,26 @@ function openApp() {
   const p = exe ? spawn(exe, ['--app=' + PAGE], { detached: true, stdio: 'ignore' }) : spawn('explorer.exe', [PAGE], { detached: true, stdio: 'ignore' });
   p.on('error', () => console.log('Please open ' + PAGE + ' in Chrome.')); p.unref();
 }
+// Saves into "Invoices December 2026" on the desktop (this month's folder, made if missing). Never overwrites.
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+let desktop = '';
+async function savePdf(name, data) {
+  if (!name || name.length > 120 || /[\\/:*?"<>|\x00-\x1f]/.test(name) || /^[. ]|[. ]$/.test(name)) throw new Error('This name cannot be used for a file.');
+  if (/^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)) name = '_' + name;
+  if (data.length < 100 || data.toString('latin1', 0, 5) !== '%PDF-') throw new Error('The PDF did not arrive.');
+  if (!desktop) { const r = await wia(['desktop']), d = r.rows.find(x => x[0] === 'DESKTOP'); if (!d || !d[1]) throw new Error('The desktop folder was not found.'); desktop = d[1]; }
+  const now = new Date(), folder = `Invoices ${MONTHS[now.getMonth()]} ${now.getFullYear()}`, dir = path.join(desktop, folder);
+  fs.mkdirSync(dir, { recursive: true });
+  for (let i = 1; i < 1000; i++) {
+    const file = (i === 1 ? name : `${name} (${i})`) + '.pdf';
+    try { fs.writeFileSync(path.join(dir, file), data, { flag: 'wx' }); return { file, folder, again: i > 1 }; }
+    catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+  throw new Error('Too many files with this number.');
+}
+function rawBody(req) {
+  return new Promise((ok, no) => { const a = []; let n = 0; req.on('data', d => { n += d.length; if (n > 300e6) { no(new Error('The PDF is too big.')); req.destroy(); } else a.push(d); }); req.on('end', () => ok(Buffer.concat(a))); req.on('error', no); });
+}
 const log = t => console.log(new Date().toLocaleTimeString() + '  ' + t);
 
 http.createServer(async (req, res) => {
@@ -49,7 +69,7 @@ http.createServer(async (req, res) => {
   if (req.headers.origin !== SITE || !HOSTS.includes(req.headers.host)) { res.writeHead(403); res.end(); return; }
   res.setHeader('Access-Control-Allow-Origin', SITE); res.setHeader('Vary', 'Origin'); res.setHeader('Cache-Control', 'no-store');
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Private-Network': 'true' }); res.end(); return;
+    res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST', 'Access-Control-Allow-Headers': 'Content-Type, X-File-Name', 'Access-Control-Allow-Private-Network': 'true' }); res.end(); return;
   }
   try {
     if (req.method === 'GET' && req.url === '/scanners') {
@@ -71,6 +91,11 @@ http.createServer(async (req, res) => {
         log(`${list.length} page(s). ${r.error}`);
         return send(200, { pages: list, error: r.error });
       } finally { busy = false; }
+    }
+    if (req.method === 'POST' && req.url === '/save') {
+      const data = await rawBody(req);
+      try { const r = await savePdf(decodeURIComponent(req.headers['x-file-name'] || ''), data); log(`Saved ${r.file} in ${r.folder}`); return send(200, r); }
+      catch (e) { log(e.message); return send(200, { error: e.message }); }
     }
     const m = /^\/page\/(\d+)$/.exec(req.url);
     if (req.method === 'GET' && m && pages.has(m[1])) {

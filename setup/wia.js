@@ -68,6 +68,7 @@ try {
     each(new ActiveXObject('WIA.DeviceManager').DeviceInfos, function (i) {
       if (i.Type == 1) out('SCANNER', i.DeviceID, String(val(i, 7) || 'Scanner'));
     });
-  } else scan(a(1), a(2), a(3));
+  } else if (a(0) == 'desktop') out('DESKTOP', new ActiveXObject('WScript.Shell').SpecialFolders('Desktop'));
+  else scan(a(1), a(2), a(3));
   out('END');
 } catch (err) { out('ERROR', code(err), err.message || err.description); }
