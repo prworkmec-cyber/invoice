@@ -279,12 +279,13 @@ $('save').onclick=()=>{const n=safe($('num').value);n?download(n):say('Type the 
 
 /* ---------- PC: office scanner through the helper program. Phone: camera. ---------- */
 const PHONE=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
-const HELPER='http://127.0.0.1:47811',NOHELP='The scanner helper is not running. Open "Start Scanner Helper" on this PC, then press Refresh. If Chrome asks to access this device, choose Allow.';
+const HELPER='http://127.0.0.1:47811',NOHELP='The scanner helper is not running. Open "Start Scanner Helper" on this PC, and this page will find it by itself. If Chrome asks to access this device, choose Allow.';
 const recall=k=>{try{return localStorage.getItem('invoice-scan-'+k)||''}catch(e){return''}},store=(k,v)=>{try{localStorage.setItem('invoice-scan-'+k,v)}catch(e){}};
-let dropScan=false;
-async function findScanners(){
-  say('Looking for scanners...');
-  let j;try{j=await (await fetch(HELPER+'/scanners')).json()}catch(e){$('scanner').replaceChildren();say(NOHELP,'bad');return false}
+let dropScan=false,again=0;
+// While the helper is not running, look again every 4 seconds so the warning clears by itself.
+async function findScanners(quiet){
+  clearTimeout(again);if(quiet!==true)say('Looking for scanners...');
+  let j;try{j=await (await fetch(HELPER+'/scanners')).json()}catch(e){$('scanner').replaceChildren();if(quiet!==true)say(NOHELP,'bad');again=setTimeout(()=>{if(!busy&&!acting)findScanners(true);else again=setTimeout(()=>findScanners(true),4000)},4000);return false}
   $('scanner').replaceChildren(...j.scanners.map(x=>new Option(x.name,x.id)));
   if(j.scanners.some(x=>x.id===recall('scanner')))$('scanner').value=recall('scanner');
   if(j.error||!j.scanners.length){say(j.error||'No scanner found. Turn it on and add it in Windows Settings > Printers & scanners, then press Refresh.','bad');return false}
@@ -298,7 +299,7 @@ async function scanNow(){
   if(!$('scanner').value&&!await findScanners())throw new Error($('msg').textContent);
   dropScan=false;say('Scanning...');let j;
   try{j=await (await fetch(HELPER+'/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:$('scanner').value,source:$('paper').value})})).json()}
-  catch(e){throw new Error(NOHELP)}
+  catch(e){$('scanner').replaceChildren();clearTimeout(again);again=setTimeout(()=>findScanners(true),4000);throw new Error(NOHELP)}
   const got=[];for(const k of j.pages){const x=await fetch(HELPER+'/page/'+k);if(!x.ok)throw new Error('A scanned page was lost. Scan again.');got.push(await x.blob())}
   if(dropScan)return{got:[],warn:''};
   if(!got.length)throw new Error(j.error||'The scanner gave no page.');
