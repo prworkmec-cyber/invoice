@@ -25,19 +25,20 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 #nameBox{background:#fff;border-radius:12px;padding:16px;margin-bottom:12px}
 #nameBox label{font-weight:700}
 #num{width:100%;font-family:inherit;font-weight:700;font-size:24px;padding:12px;margin:8px 0 12px;border:2px solid #7b8c9c;border-radius:10px}
-#live{background:#fff;border-radius:12px;padding:12px;margin-bottom:16px}
+#micBox{background:#fff;border-radius:12px;padding:12px 14px 4px;margin-bottom:14px}#micBox p{margin:0 0 6px;font-size:15px}#micBox button{margin:0}#micBox.on #heard{color:#13743f}
+#live{position:relative;background:#fff;border-radius:12px;padding:12px;margin-bottom:16px}
 #live video{width:100%;max-height:46vh;object-fit:contain;background:#16212c;border-radius:8px;display:block}
-#live p{margin:10px 0 0;font-size:15px}#heard{font-weight:700;min-height:22px}
+#count{position:absolute;inset:0;display:grid;place-items:center;font-size:110px;font-weight:800;color:#fff;text-shadow:0 0 14px #000}#micBox #heard{font-weight:700;font-size:18px;min-height:26px}
 [hidden]{display:none!important}
 </style></head><body>
 <header>WORKMEC Invoice Scan</header>
 <main>
-<button id="voice">TURN VOICE ON</button>
-<section id="live" hidden>
- <video id="cam" playsinline muted autoplay></video>
- <p id="heard"></p>
- <p>Say <b>"Hey scanner"</b>, then: <b>add new</b>, <b>add supporting</b>, <b>save it</b>, <b>turn</b>, <b>remove</b> or <b>stop</b>. Turn and remove work on the last page.</p>
+<section id="micBox">
+ <p id="heard">Starting the microphone...</p>
+ <p>Say <b>"Hey scanner"</b>, then: <b>add new</b>, <b>add supporting</b>, <b>save it</b>, <b>turn</b>, <b>remove</b> or <b>stop</b>.</p>
+ <button class="plain" id="voice">Turn microphone off</button>
 </section>
+<section id="live" hidden><video id="cam" playsinline muted autoplay></video><div id="count"></div></section>
 <p id="msg" role="status"></p>
 <section id="start">
  <label class="b main big">SCAN INVOICE<input type="file" accept="image/*" capture="environment" id="cam1"></label>
@@ -269,9 +270,9 @@ for(const id of ['cam1','cam2','gal1','gal2'])$(id).onchange=e=>add(e.target);
 $('done').onclick=done;$('share').onclick=share;$('next').onclick=reset;
 $('save').onclick=()=>{const n=safe($('num').value);n?download(n):say('Type the invoice number first.','bad')};
 
-/* ---------- voice: live camera + spoken commands ---------- */
+/* ---------- voice: mic is on while the app is open; camera opens only for a picture ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-let voiceOn=false,rec=null,stream=null,armed=0,lock=null;
+let voiceOn=false,userOff=false,rec=null,stream=null,armed=0,lock=null,cancel=false;
 const tell=t=>{try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';speechSynthesis.speak(u)}catch(e){}};
 const WAKE=/\b(?:scan+ers?|scan her|scanna|scammer|skinner|canner|spanner)\b/g;
 function command(t){
@@ -299,15 +300,31 @@ function hear(texts){
 async function snap(){
   const track=stream&&stream.getVideoTracks()[0];
   if(!track||track.readyState!=='live')throw new Error('camera');
-  await new Promise(y=>setTimeout(y,600));
   if(window.ImageCapture){try{return await Promise.race([new ImageCapture(track).takePhoto(),new Promise((_,n)=>setTimeout(()=>n(new Error('slow')),5000))])}catch(e){}}
   const v=$('cam');if(!v.videoWidth)throw new Error('camera');
   const c=canvas(v.videoWidth,v.videoHeight);c.getContext('2d').drawImage(v,0,0);
   return new Promise((y,n)=>c.toBlob(b=>b?y(b):n(new Error('camera')),'image/jpeg',.95));
 }
+const wait=ms=>new Promise(y=>setTimeout(y,ms));
+async function camOpen(){
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}}});
+  $('cam').srcObject=stream;$('live').hidden=false;$('live').scrollIntoView({block:'center'});
+  for(let i=0;i<50&&!$('cam').videoWidth;i++)await wait(100);
+}
+function camClose(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}$('cam').srcObject=null;$('live').hidden=true;$('count').textContent=''}
+// Opens the camera, counts down so the paper can be lined up, takes one picture, closes the camera.
+async function takeOne(){
+  cancel=false;
+  try{
+    await camOpen();
+    for(let n=4;n>0;n--){if(cancel)return null;$('count').textContent=n;await wait(1000)}
+    if(cancel)return null;
+    $('count').textContent='';return await snap();
+  }finally{camClose()}
+}
 let acting=false;
 async function act(c){
-  if(c==='stop'){voiceStop();say('Voice is off.');return}
+  if(c==='stop'){if(stream||acting){cancel=true;say('Picture cancelled.');return}userOff=true;voiceStop();return}
   if(busy||acting){tell('Please wait');return}
   acting=true;
   const no=t=>{say(t,'bad');tell(t)};
@@ -317,8 +334,9 @@ async function act(c){
       if(c==='new'&&pages.length){no('Save this invoice first.');return}
       if(c==='support'&&!pages.length){no('Add the invoice first.');return}
       if(finished){no('This invoice is finished. Save it, then add new.');return}
-      const n=pages.length;say('Hold still...');
-      await addFiles([await snap()]);
+      const n=pages.length;say('Hold the paper in view. Picture in 4 seconds.');tell('Hold the paper in view');
+      const shot=await takeOne();if(!shot){say('Picture cancelled.');return}
+      await addFiles([shot]);
       tell(pages.length>n?(n?'Supporting page added':'Invoice added'):'Please try again');
     }else if(c==='save'){
       if(!pages.length){no('Add the invoice first.');return}
@@ -331,37 +349,43 @@ async function act(c){
       const p=pages[pages.length-1];
       if(c==='turn'){await turn(p);tell('Turned')}else{await removePage(p);say('Last page removed.');tell('Last page removed')}
     }
-  }catch(e){no('The camera did not give a picture. Use the buttons.')}
+  }catch(e){no(e.name==='NotAllowedError'?'Allow the camera for this app, then say it again.':'The camera did not give a picture. Use the buttons.')}
   finally{acting=false}
 }
+function micText(t,on){$('heard').textContent=t;$('micBox').classList.toggle('on',!!on)}
 function listen(){
   if(!voiceOn)return;
-  rec=new SR();rec.lang='en-US';rec.continuous=true;rec.interimResults=false;rec.maxAlternatives=4;
-  rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){if(!e.results[i].isFinal)continue;
-    const a=[...e.results[i]].map(x=>x.transcript);$('heard').textContent='Heard: '+a[0].trim();
-    const c=hear(a);if(c)act(c);else if(Date.now()<armed)$('heard').textContent='Yes? Say the command.'}};
-  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){voiceStop();say('The microphone is not allowed. Allow it in the browser settings.','bad')}
-    else if(e.error==='network')$('heard').textContent='Voice needs internet.'};
-  rec.onend=()=>{if(voiceOn)setTimeout(listen,400)};
-  try{rec.start()}catch(e){}
+  const me=rec=new SR();let pause=400;
+  me.lang='en-US';me.continuous=true;me.interimResults=false;me.maxAlternatives=4;
+  me.onstart=()=>{if(rec===me&&!$('micBox').classList.contains('on'))micText('Microphone is on. Listening...',true)};
+  me.onresult=e=>{if(rec!==me)return;for(let i=e.resultIndex;i<e.results.length;i++){if(!e.results[i].isFinal)continue;
+    const a=[...e.results[i]].map(x=>x.transcript);micText('Heard: '+a[0].trim(),true);
+    const c=hear(a);if(c)act(c);else if(Date.now()<armed)micText('Yes? Say the command.',true)}};
+  me.onerror=e=>{if(rec!==me)return;
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){voiceStop();micText('Microphone is not allowed yet. Press the button below and choose Allow.')}
+    else if(e.error==='audio-capture'){voiceStop();micText('No microphone found.')}
+    else if(e.error==='network'){pause=4000;micText('Voice needs internet. Trying again...')}};
+  me.onend=()=>{if(voiceOn&&rec===me)setTimeout(()=>{if(voiceOn&&rec===me)listen()},pause)};
+  try{me.start()}catch(e){voiceStop();micText('Press the button below to start the microphone.')}
 }
 async function voiceStart(){
-  if(!SR||!navigator.mediaDevices){say('Voice does not work in this browser. Use Chrome on Android, or the buttons.','bad');return}
-  $('voice').disabled=true;
-  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:3840},height:{ideal:2160}}})}
-  catch(e){$('voice').disabled=false;say('The camera is not allowed. Allow it in the browser settings.','bad');return}
-  $('voice').disabled=false;voiceOn=true;$('cam').srcObject=stream;$('live').hidden=false;$('voice').textContent='TURN VOICE OFF';$('heard').textContent='Listening...';
-  try{lock=await navigator.wakeLock.request('screen')}catch(e){}
-  listen();
+  if(voiceOn||document.hidden)return;
+  if(!SR||!navigator.mediaDevices){micText('Voice does not work in this browser. Use Chrome, or the buttons.');$('voice').hidden=true;return}
+  voiceOn=true;$('voice').textContent='Turn microphone off';micText('Starting the microphone...');listen();
+  try{const l=await navigator.wakeLock.request('screen');if(voiceOn)lock=l;else l.release()}catch(e){}
 }
 function voiceStop(){
-  voiceOn=false;armed=0;if(rec){try{rec.abort()}catch(e){}rec=null}
-  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+  voiceOn=false;armed=0;cancel=true;const old=rec;rec=null;if(old){try{old.abort()}catch(e){}}
   if(lock){lock.release().catch(()=>{});lock=null}
-  $('cam').srcObject=null;$('live').hidden=true;$('voice').textContent='TURN VOICE ON';
+  try{speechSynthesis.cancel()}catch(e){}
+  $('voice').textContent='Turn microphone on';micText('Microphone is off.');
 }
-$('voice').onclick=()=>voiceOn?voiceStop():voiceStart();
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&voiceOn)voiceStop()}); // never listen in the background
+$('voice').onclick=()=>{if(voiceOn){userOff=true;voiceStop()}else{userOff=false;voiceStart()}};
+// Open = mic on. Closed, switched away or screen locked = mic and camera off. Back = mic on again.
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(voiceOn)voiceStop();camClose()}else if(!userOff)voiceStart()});
+addEventListener('pagehide',()=>{if(voiceOn)voiceStop();camClose()});
+addEventListener('pageshow',e=>{if(e.persisted&&!userOff)voiceStart()});
+voiceStart();
 
 let sureClear=0;
 $('clear').onclick=()=>{if(Date.now()-sureClear<4000){sureClear=0;reset()}else{sureClear=Date.now();say('Press Cancel again to delete these pages.','bad')}};
