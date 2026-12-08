@@ -30,6 +30,7 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 #live{position:relative;background:#fff;border-radius:12px;padding:12px;margin-bottom:16px}
 #live video{width:100%;max-height:46vh;object-fit:contain;background:#16212c;border-radius:8px;display:block}
 #count{position:absolute;inset:0;display:grid;place-items:center;font-size:110px;font-weight:800;color:#fff;text-shadow:0 0 14px #000}#micBox #heard{font-weight:700;font-size:18px;min-height:26px}
+#pick{position:fixed;inset:0;z-index:5;background:#14406b;display:grid}#pickLabel{display:grid;place-items:center;padding:24px;color:#fff;font-size:34px;font-weight:800;text-align:center;cursor:pointer}
 .card{background:#fff;border-radius:12px;padding:18px;margin-bottom:16px}.card h1{margin:0 0 8px;font-size:26px}.card ol{padding-left:24px;margin:8px 0 14px}.card li{margin:6px 0}.card p{margin:0 0 12px}.small{font-size:14px;color:#4b5a68}
 a.b{display:flex;align-items:center;justify-content:center;min-height:64px;margin:0 0 12px;border-radius:12px;background:#14406b;color:#fff;font-weight:700;font-size:20px;text-decoration:none}
 [hidden]{display:none!important}
@@ -38,7 +39,7 @@ a.b{display:flex;align-items:center;justify-content:center;min-height:64px;margi
 <main>
 <section id="welcome" class="card" hidden>
  <h1>Welcome</h1>
- <ol><li><b>Scan</b> the invoice</li><li>Add <b>supporting</b> papers, if you have any</li><li>Press <b>Done</b>. The PDF is named with the invoice number</li></ol>
+ <ol><li><b>Scan</b> the invoice</li><li>Add <b>supporting</b> papers, if you have any</li><li id="wSave">Press <b>Done</b>. The PDF is named with the invoice number</li></ol>
  <p id="wPhone">You can also speak: say <b>"Hey scanner, add new"</b>. When the phone asks for the microphone and camera, choose <b>Allow</b>.</p>
  <p id="wPc">You can also speak: say <b>"Hey scanner, add new"</b>. When the browser asks for the microphone, choose <b>Allow</b>.</p>
  <p class="small">While the app is open, your browser may send what the microphone hears to its speech service. You can turn the microphone off at any time.</p>
@@ -48,7 +49,7 @@ a.b{display:flex;align-items:center;justify-content:center;min-height:64px;margi
 <div id="app" hidden>
 <section id="micBox">
  <p id="heard">Starting the microphone...</p>
- <p>Say <b>"Hey scanner"</b>, then: <b>add new</b>, <b>add supporting</b>, <b>save it</b>, <b>turn</b>, <b>remove</b> or <b>stop</b>.</p>
+ <p>Say <b>"Hey scanner"</b>, then: <b>add new</b>, <b>add supporting</b>, <b>add from pictures</b>, <b>turn</b>, <b>remove</b>, <b>done</b>, <b>cancel</b> or <b>start again</b>. <b>Stop</b> turns the microphone off.<span id="pcSay" hidden> For the paper: <b>use glass</b>, <b>use feeder</b> or <b>automatic</b>.</span></p>
  <button class="plain" id="voice">Turn microphone off</button>
 </section>
 <section id="scanBox" hidden>
@@ -56,6 +57,7 @@ a.b{display:flex;align-items:center;justify-content:center;min-height:64px;margi
  <label for="paper">Paper</label><select id="paper"><option value="Auto">Auto</option><option value="Feeder">Feeder (top)</option><option value="Glass">Glass</option></select>
  <button class="plain" id="refresh">Refresh scanner list</button>
 </section>
+<div id="pick" hidden><label id="pickLabel" for="gal1">CLICK HERE TO CHOOSE PICTURES</label></div>
 <section id="live" hidden><video id="cam" playsinline muted autoplay></video><div id="count"></div></section>
 <section id="setupBox" class="card" hidden>
  <h1>Connect the scanner</h1>
@@ -272,6 +274,16 @@ function download(name){
   const u=URL.createObjectURL(pdf),a=document.createElement('a');a.href=u;a.download=name+'.pdf';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);
   remember(name);savedOnce=true;say('Saved as '+name+'.pdf','good');db(s=>s.delete('pages')).catch(()=>{});draw();
 }
+// PC: the helper puts the PDF in this month's folder on the desktop, then the screen is cleared for the next invoice.
+async function saveFile(name){
+  if(PHONE){download(name);return}
+  busy=true;draw();say('Saving...');let r=null,old=false;
+  try{const x=await fetch(HELPER+'/save',{method:'POST',headers:{'Content-Type':'application/pdf','X-File-Name':encodeURIComponent(name)},body:pdf});old=x.status===404;if(x.ok)r=await x.json()}catch(e){}
+  busy=false;draw();
+  if(r&&r.file){remember(name);reset();say('Saved as '+r.file+' in the folder '+r.folder+'. '+(r.again?'This number was already there, so both are kept. ':'')+'Ready for the next invoice.','good');return}
+  if(r&&r.error){say('Not saved: '+r.error,'bad');return}
+  download(name);say('Saved as '+name+'.pdf in Downloads, because the '+(old?'scanner helper on this PC is an old version. Run the setup again.':'scanner helper is not running.'),'bad');
+}
 async function done(){
   if(busy||!pages.length)return;
   busy=true;draw();say('Reading the invoice number...');
@@ -284,8 +296,8 @@ async function done(){
   try{pdf=await makePdf(pages)}catch(e){busy=false;say('The PDF could not be made. Please try DONE again.','bad');draw();return}
   busy=false;finished=true;
   const name=safe(f.n);$('num').value=name;draw();
-  if(name&&f.sure&&!used().includes(name)){download(name);return}
-  say(!name?err+'Number not found. Type it and press Save.':used().includes(name)?name+' was already saved on this device. Change the name or press Save.':'Please check this number, then press Save.','bad');
+  if(name&&f.sure&&(!PHONE||!used().includes(name))){await saveFile(name);return}
+  say(!name?err+'Number not found. Type it and press Save.':PHONE&&used().includes(name)?name+' was already saved on this device. Change the name or press Save.':'Please check this number, then press Save.','bad');
   if(!name)$('num').focus();
 }
 async function share(){
@@ -295,9 +307,10 @@ async function share(){
   catch(e){if(e.name!=='AbortError')say('Sharing did not work here. Use Save PDF.','bad')}
 }
 function reset(){pages.forEach(p=>URL.revokeObjectURL(p.url));pages=[];pdf=null;finished=savedOnce=false;$('num').value='';say('');keep();draw()}
+$('pick').onclick=()=>setTimeout(()=>{$('pick').hidden=true},0);
 for(const id of ['cam1','cam2','gal1','gal2'])$(id).onchange=e=>add(e.target);
 $('done').onclick=done;$('share').onclick=share;$('next').onclick=reset;
-$('save').onclick=()=>{const n=safe($('num').value);n?download(n):say('Type the invoice number first.','bad')};
+$('save').onclick=()=>{const n=safe($('num').value);n?saveFile(n):say('Type the invoice number first.','bad')};
 
 /* ---------- PC: office scanner through the helper program. Phone: camera. ---------- */
 const PHONE=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
@@ -338,6 +351,7 @@ async function scanClick(){
   acting=false;
 }
 if(!PHONE){
+  $('pcSay').hidden=false;$('wSave').textContent='Press Done. The PDF gets the invoice number as its name and goes into this month\'s folder on the desktop';
   for(const id of ['cam1','cam2'])$(id).closest('label').addEventListener('click',e=>{e.preventDefault();scanClick()});
   $('paper').value=recall('paper')||'Auto';
   $('scanner').onchange=()=>{if(!$('scanner').value)return;store('scanner',$('scanner').value);$('scanner').querySelector('option[value=""]')?.remove();say('Scanner ready: '+$('scanner').selectedOptions[0].text)};$('paper').onchange=()=>store('paper',$('paper').value);
@@ -346,16 +360,22 @@ if(!PHONE){
 
 /* ---------- voice: mic is on while the app is open; camera opens only for a picture ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-let ready=false,voiceOn=false,userOff=false,rec=null,stream=null,armed=0,lock=null,cancel=false;
+let ready=false,voiceOn=false,userOff=false,rec=null,stream=null,armed=0,lock=null,cancel=false,asking=false;
 const tell=t=>{try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';speechSynthesis.speak(u)}catch(e){}};
 const WAKE=/\b(?:scan+ers?|scan her|scanna|scammer|skinner|canner|spanner)\b/g;
 function command(t){
   if(/\b(stop|voice off)\b/.test(t))return'stop';
+  if(/\b(cancel|start again|start over)\b/.test(t))return'cancel';
   if(/\b(remove|delete)\b/.test(t))return'remove';
   if(/\b(turn|rotate)\b/.test(t))return'turn';
+  if(/\b(pictures?|photos?|gallery)\b/.test(t))return'pictures';
   if(/\bsupport(ing|s|ed)?\b/.test(t))return'support';
-  if(/\b(save|done)\b/.test(t))return'save';
-  if(/\b(new|knew)\b/.test(t))return'new';
+  if(/\b(save|done|finish|finished)\b/.test(t))return'save';
+  if(/\b(new|knew|next)\b/.test(t))return'new';
+  if(/\brefresh\b/.test(t))return'refresh';
+  if(/\bfeeder\b/.test(t))return'Feeder';
+  if(/\b(glass|class)\b/.test(t))return'Glass';
+  if(/\b(auto|automatic)\b/.test(t))return'Auto';
   return'';
 }
 // Returns a command only after "scanner" was said, in the same sentence or up to 7 seconds before.
@@ -365,10 +385,13 @@ function hear(texts){
     const t=raw.toLowerCase(),m=[...t.matchAll(WAKE)].pop();
     if(!m&&Date.now()>armed)continue;
     if(m)woke=true;
-    const c=command(m?t.slice(m.index+m[0].length):t);
+    const said=m?t.slice(m.index+m[0].length):t;
+    if(asking&&Date.now()<armed&&/\b(yes|no)\b/.test(said)){armed=0;return/\bno\b/.test(said)?'no':'yes'}
+    if(!m&&asking)continue;               // while waiting for yes or no, other words need "scanner" first
+    const c=command(said);
     if(c){armed=0;return c}
   }
-  if(woke)armed=Date.now()+7000;
+  if(woke){armed=Date.now()+7000;asking=false}
   return'';
 }
 async function snap(){
@@ -399,7 +422,17 @@ async function takeOne(){
 
 async function act(c){
   if(c==='stop'){if(stream||acting){cancel=dropScan=true;say(PHONE?'Picture cancelled.':'This scan will be thrown away.');return}userOff=true;voiceStop();return}
+  if(c==='cancel'&&(stream||acting)){cancel=dropScan=true;say(PHONE?'Picture cancelled.':'This scan will be thrown away.');return}
   if(busy||acting){tell('Please wait');return}
+  if(c==='yes'||c==='no'){asking=false;if(c==='yes'){reset();say('Pages deleted. Ready for the next invoice.');tell('Ready')}else{say('Nothing was deleted.');tell('Okay')}return}
+  asking=false;
+  if(c==='cancel'){
+    if(!pages.length||savedOnce){reset();say('Ready for the next invoice.');tell('Ready');return}
+    asking=true;armed=Date.now()+12000;say('Delete these pages and start again? Say YES or NO.','bad');tell('Throw away these pages?');return}
+  if(c==='pictures'){if(finished){say('Finish this invoice first.','bad');tell('Finish this invoice first');return}
+    $('pick').hidden=false;$('pickLabel').htmlFor=pages.length?'gal2':'gal1';tell('Click to choose the pictures');return}
+  if(c==='refresh'){if(!PHONE)findScanners();return}
+  if(c==='Glass'||c==='Feeder'||c==='Auto'){if(!PHONE){$('paper').value=c;store('paper',c);say('Paper: '+$('paper').selectedOptions[0].text);tell(c)}return}
   acting=true;
   const no=t=>{say(t,'bad');tell(t)};
   try{
@@ -419,7 +452,7 @@ async function act(c){
       if(!pages.length){no('Add the invoice first.');return}
       if(savedOnce){no('Already saved.');return}
       if(!finished)await done();
-      else{const n=safe($('num').value);if(n)download(n);else say('Number not found. Type it and press Save.','bad')}
+      else{const n=safe($('num').value);if(n)await saveFile(n);else say('Number not found. Type it and press Save.','bad')}
       tell($('msg').textContent.replace('.pdf',''));
     }else{
       if(!pages.length||finished){no('There is no page to change.');return}
