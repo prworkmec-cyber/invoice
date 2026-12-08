@@ -30,10 +30,22 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 #live{position:relative;background:#fff;border-radius:12px;padding:12px;margin-bottom:16px}
 #live video{width:100%;max-height:46vh;object-fit:contain;background:#16212c;border-radius:8px;display:block}
 #count{position:absolute;inset:0;display:grid;place-items:center;font-size:110px;font-weight:800;color:#fff;text-shadow:0 0 14px #000}#micBox #heard{font-weight:700;font-size:18px;min-height:26px}
+.card{background:#fff;border-radius:12px;padding:18px;margin-bottom:16px}.card h1{margin:0 0 8px;font-size:26px}.card ol{padding-left:24px;margin:8px 0 14px}.card li{margin:6px 0}.card p{margin:0 0 12px}.small{font-size:14px;color:#4b5a68}
+a.b{display:flex;align-items:center;justify-content:center;min-height:64px;margin:0 0 12px;border-radius:12px;background:#14406b;color:#fff;font-weight:700;font-size:20px;text-decoration:none}
 [hidden]{display:none!important}
 </style></head><body>
 <header>WORKMEC Invoice Scan</header>
 <main>
+<section id="welcome" class="card" hidden>
+ <h1>Welcome</h1>
+ <ol><li><b>Scan</b> the invoice</li><li>Add <b>supporting</b> papers, if you have any</li><li>Press <b>Done</b>. The PDF is named with the invoice number</li></ol>
+ <p id="wPhone">You can also speak: say <b>"Hey scanner, add new"</b>. When the phone asks for the microphone and camera, choose <b>Allow</b>.</p>
+ <p id="wPc">You can also speak: say <b>"Hey scanner, add new"</b>. When the browser asks for the microphone, choose <b>Allow</b>.</p>
+ <p class="small">While the app is open, your browser may send what the microphone hears to its speech service. You can turn the microphone off at any time.</p>
+ <button class="done" id="go">START</button>
+ <button class="plain" id="goQuiet">Start without microphone</button>
+</section>
+<div id="app" hidden>
 <section id="micBox">
  <p id="heard">Starting the microphone...</p>
  <p>Say <b>"Hey scanner"</b>, then: <b>add new</b>, <b>add supporting</b>, <b>save it</b>, <b>turn</b>, <b>remove</b> or <b>stop</b>.</p>
@@ -45,6 +57,14 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
  <button class="plain" id="refresh">Refresh scanner list</button>
 </section>
 <section id="live" hidden><video id="cam" playsinline muted autoplay></video><div id="count"></div></section>
+<section id="setupBox" class="card" hidden>
+ <h1>Connect the scanner</h1>
+ <p><b>Is the SCAN INVOICE icon on this desktop?</b> Open the app with that icon. It connects by itself.</p>
+ <p><b>First time on this PC?</b> Do this once:</p>
+ <ol><li>Press the button below. If the browser asks, choose <b>Keep</b></li><li>Open the downloaded file. If Windows asks, choose <b>Run</b></li><li>Press any key in the black window and wait until it says READY</li></ol>
+ <a class="b" href="setup/Setup-Invoice-Scan.bat" download>DOWNLOAD SETUP</a>
+ <p class="small">If the browser asks to let this page reach apps or devices on this PC, choose Allow. Not sure about something? Ask the person who sent you this app.</p>
+</section>
 <p id="msg" role="status"></p>
 <section id="start">
  <label class="b main big">SCAN INVOICE<input type="file" accept="image/*" capture="environment" id="cam1"></label>
@@ -66,6 +86,8 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
  <button class="main" id="next" hidden>NEXT INVOICE</button>
  <button class="plain" id="clear">Cancel and start again</button>
 </section>
+<button class="plain" id="how">How to use</button>
+</div>
 </main>
 <script src="vendor/tesseract.min.js"></script>
 <script>
@@ -279,16 +301,20 @@ $('save').onclick=()=>{const n=safe($('num').value);n?download(n):say('Type the 
 
 /* ---------- PC: office scanner through the helper program. Phone: camera. ---------- */
 const PHONE=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
-const HELPER='http://127.0.0.1:47811',NOHELP='The scanner helper is not running. Open "Start Scanner Helper" on this PC, and this page will find it by itself. If Chrome asks to access this device, choose Allow.';
+const HELPER='http://127.0.0.1:47811',NOHELP='The scanner is not connected yet. Follow the steps on the screen.';
 const recall=k=>{try{return localStorage.getItem('invoice-scan-'+k)||''}catch(e){return''}},store=(k,v)=>{try{localStorage.setItem('invoice-scan-'+k,v)}catch(e){}};
 let dropScan=false,again=0;
+function connected(yes){$('setupBox').hidden=yes;$('scanBox').hidden=!yes;$('cam1').closest('label').hidden=!yes}
 // While the helper is not running, look again every 4 seconds so the warning clears by itself.
 async function findScanners(quiet){
   clearTimeout(again);if(quiet!==true)say('Looking for scanners...');
-  let j;try{j=await (await fetch(HELPER+'/scanners')).json()}catch(e){$('scanner').replaceChildren();if(quiet!==true)say(NOHELP,'bad');again=setTimeout(()=>{if(!busy&&!acting)findScanners(true);else again=setTimeout(()=>findScanners(true),4000)},4000);return false}
-  $('scanner').replaceChildren(...j.scanners.map(x=>new Option(x.name,x.id)));
-  if(j.scanners.some(x=>x.id===recall('scanner')))$('scanner').value=recall('scanner');
+  let j;try{j=await (await fetch(HELPER+'/scanners')).json()}catch(e){$('scanner').replaceChildren();connected(false);if(quiet!==true)say('');again=setTimeout(()=>{if(!busy&&!acting)findScanners(true);else again=setTimeout(()=>findScanners(true),4000)},4000);return false}
+  connected(true);
+  const known=j.scanners.some(x=>x.id===recall('scanner')),ask=j.scanners.length>1&&!known;
+  $('scanner').replaceChildren(...(ask?[new Option('Choose your scanner','')]:[]),...j.scanners.map(x=>new Option(x.name,x.id)));
+  if(known)$('scanner').value=recall('scanner');
   if(j.error||!j.scanners.length){say(j.error||'No scanner found. Turn it on and add it in Windows Settings > Printers & scanners, then press Refresh.','bad');return false}
+  if(ask){say('Choose your scanner from the list. You do this only once.','bad');return false}
   say(pages.length?'Add a supporting document, or press DONE.':'Scanner ready: '+$('scanner').selectedOptions[0].text);return true;
 }
 // Returns the scanned pages; a stack in the feeder gives several.
@@ -296,10 +322,10 @@ async function scanPaper(){
   busy=true;draw();try{return await scanNow()}finally{busy=false;draw()}
 }
 async function scanNow(){
-  if(!$('scanner').value&&!await findScanners())throw new Error($('msg').textContent);
+  if(!$('scanner').value&&!await findScanners())throw new Error($('msg').textContent||NOHELP);
   dropScan=false;say('Scanning...');let j;
   try{j=await (await fetch(HELPER+'/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:$('scanner').value,source:$('paper').value})})).json()}
-  catch(e){$('scanner').replaceChildren();clearTimeout(again);again=setTimeout(()=>findScanners(true),4000);throw new Error(NOHELP)}
+  catch(e){$('scanner').replaceChildren();connected(false);clearTimeout(again);again=setTimeout(()=>findScanners(true),4000);throw new Error(NOHELP)}
   const got=[];for(const k of j.pages){const x=await fetch(HELPER+'/page/'+k);if(!x.ok)throw new Error('A scanned page was lost. Scan again.');got.push(await x.blob())}
   if(dropScan)return{got:[],warn:''};
   if(!got.length)throw new Error(j.error||'The scanner gave no page.');
@@ -312,16 +338,15 @@ async function scanClick(){
   acting=false;
 }
 if(!PHONE){
-  $('scanBox').hidden=false;
   for(const id of ['cam1','cam2'])$(id).closest('label').addEventListener('click',e=>{e.preventDefault();scanClick()});
   $('paper').value=recall('paper')||'Auto';
-  $('scanner').onchange=()=>store('scanner',$('scanner').value);$('paper').onchange=()=>store('paper',$('paper').value);
-  $('refresh').onclick=findScanners;findScanners();
+  $('scanner').onchange=()=>{if(!$('scanner').value)return;store('scanner',$('scanner').value);$('scanner').querySelector('option[value=""]')?.remove();say('Scanner ready: '+$('scanner').selectedOptions[0].text)};$('paper').onchange=()=>store('paper',$('paper').value);
+  $('refresh').onclick=findScanners;
 }
 
 /* ---------- voice: mic is on while the app is open; camera opens only for a picture ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-let voiceOn=false,userOff=false,rec=null,stream=null,armed=0,lock=null,cancel=false;
+let ready=false,voiceOn=false,userOff=false,rec=null,stream=null,armed=0,lock=null,cancel=false;
 const tell=t=>{try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';speechSynthesis.speak(u)}catch(e){}};
 const WAKE=/\b(?:scan+ers?|scan her|scanna|scammer|skinner|canner|spanner)\b/g;
 function command(t){
@@ -422,7 +447,7 @@ function listen(){
   try{me.start()}catch(e){voiceStop();micText('Press the button below to start the microphone.')}
 }
 async function voiceStart(){
-  if(voiceOn||document.hidden)return;
+  if(!ready||voiceOn||document.hidden)return;
   if(!SR||!navigator.mediaDevices){micText('Voice does not work in this browser. Use Chrome, or the buttons.');$('voice').hidden=true;return}
   voiceOn=true;$('voice').textContent='Turn microphone off';micText('Starting the microphone...');listen();
   try{const l=await navigator.wakeLock.request('screen');if(voiceOn)lock=l;else l.release()}catch(e){}
@@ -438,7 +463,23 @@ $('voice').onclick=()=>{if(voiceOn){userOff=true;voiceStop()}else{userOff=false;
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(voiceOn)voiceStop();camClose()}else if(!userOff)voiceStart()});
 addEventListener('pagehide',()=>{if(voiceOn)voiceStop();camClose()});
 addEventListener('pageshow',e=>{if(e.persisted&&!userOff)voiceStart()});
-voiceStart();
+/* ---------- first time: one friendly screen, one tap, then everything starts by itself ---------- */
+function begin(quiet){
+  ready=true;$('welcome').hidden=true;$('app').hidden=false;
+  if(quiet){userOff=true;voiceStop()}else if(!userOff)voiceStart();
+  if(!PHONE&&!$('scanner').value)findScanners();
+}
+async function firstStart(quiet){
+  $('go').disabled=$('goQuiet').disabled=true;
+  if(!quiet&&SR&&navigator.mediaDevices){
+    try{(await navigator.mediaDevices.getUserMedia(PHONE?{audio:true,video:{facingMode:{ideal:'environment'}}}:{audio:true})).getTracks().forEach(t=>t.stop())}catch(e){}
+  }
+  store('welcome','1');if(!quiet)tell('Ready');$('go').disabled=$('goQuiet').disabled=false;if(!quiet)userOff=false;begin(quiet);
+}
+$('wPhone').hidden=!PHONE;$('wPc').hidden=PHONE;
+$('go').onclick=()=>firstStart(false);$('goQuiet').onclick=()=>firstStart(true);
+$('how').onclick=()=>{$('app').hidden=true;$('welcome').hidden=false;scrollTo(0,0)};
+if(recall('welcome'))begin(false);else $('welcome').hidden=false;
 
 let sureClear=0;
 $('clear').onclick=()=>{if(Date.now()-sureClear<4000){sureClear=0;reset()}else{sureClear=Date.now();say('Press Cancel again to delete these pages.','bad')}};
